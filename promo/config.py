@@ -50,6 +50,8 @@ class Config:
     browser: dict[str, Any]
     topics: list[dict[str, Any]] = field(default_factory=list)
     topics_off: list[str] = field(default_factory=list)
+    formats: list[Any] = field(default_factory=list)  # 돌릴 글 형식과 순서(비면 기본 4가지)
+    feel_themes: list[str] = field(default_factory=list)  # 감성 글의 글감(비면 기본 목록)
     env: dict[str, str] = field(default_factory=dict)
 
     # ── 경로 ──────────────────────────────────────────────
@@ -183,6 +185,19 @@ def load_config(root: Path | None = None, *, env: dict[str, str] | None = None) 
     if not isinstance(topics, list):
         raise ConfigError("shop.yaml 의 topics 는 목록(- 로 시작)이어야 합니다.")
 
+    formats = raw.get("formats") or []
+    if not isinstance(formats, list):
+        raise ConfigError("shop.yaml 의 formats 는 목록이어야 합니다. 예: [pick, feel, story, visit]")
+    try:
+        from .topics import resolve_formats
+
+        resolve_formats(formats, topics)
+    except ValueError as e:
+        raise ConfigError(f"shop.yaml 의 {e}") from e
+    feel_themes = raw.get("feel_themes") or []
+    if not isinstance(feel_themes, list):
+        raise ConfigError("shop.yaml 의 feel_themes 는 목록(- 로 시작)이어야 합니다.")
+
     if env is None:
         env = {k: v for k, v in dotenv_values(root / ".env").items() if v is not None}
         for key, value in os.environ.items():
@@ -200,6 +215,8 @@ def load_config(root: Path | None = None, *, env: dict[str, str] | None = None) 
         browser=browser,
         topics=topics,
         topics_off=[str(t) for t in (raw.get("topics_off") or [])],
+        formats=formats,
+        feel_themes=[str(t).strip() for t in feel_themes if str(t).strip()],
         env=env,
     )
 

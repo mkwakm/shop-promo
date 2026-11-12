@@ -182,7 +182,11 @@ def release_lock(root: Path) -> None:
 
 
 def _other_keys(cfg: Config, subject: Any, now: datetime) -> list[str]:
-    if not subject.topic.per:
+    """이번 글이 다루지 않는 메뉴들의 이름. 그 메뉴의 사진은 이 글에 싣지 않는다.
+
+    메뉴를 다루지 않는 글(감성 글, 가게 이야기 등)에는 어느 메뉴 사진이든 실어도 된다.
+    """
+    if subject.topic.per != "menu":
         return []
     return [s.key for s in subjects_for(subject.topic, cfg.shop, now.date())]
 
@@ -197,17 +201,21 @@ def create_post(
     channels: list[str],
     topic: str | None,
     report: Report,
+    fmt: str | None = None,
 ) -> tuple[Post, list[Photo]]:
-    subject = pick_subject(cfg.shop, posts, now.date(), cfg.topics, cfg.topics_off, only=topic)
+    subject = pick_subject(
+        cfg.shop, posts, now.date(), cfg.topics, cfg.topics_off,
+        only=topic, cfg_formats=cfg.formats, only_format=fmt, themes=cfg.feel_themes,
+    )
     chosen = pick_photos(
         photos,
         subject.topic.photo_tags,
-        subject.key,
+        subject.photo_key,
         photo_use_counts(posts),
         int(cfg.photos["per_post"]),
         other_keys=_other_keys(cfg, subject, now),
     )
-    report.say(f"주제: {subject.title} / 사진 {len(chosen)}장")
+    report.say(f"형식: {subject.format.title if subject.format else '-'} / 주제: {subject.title} / 사진 {len(chosen)}장")
     result = deps.write(subject, chosen, recent_titles(posts), now.date(), channels)
     report.say(
         f"글 작성 완료(시도 {result.attempts}번, 입력 {result.usage.get('input_tokens', 0):,} · "
@@ -219,10 +227,11 @@ def create_post(
         slot=slot.isoformat(timespec="minutes"),
         topic_id=subject.topic.id,
         topic_key=subject.key,
-        topic_title=subject.title,
+        topic_title=subject.label,
         photos=[p.file for p in chosen],
         draft=result.draft.model_dump(),
         channels={c: ChannelResult() for c in channels},
+        format_id=subject.format.id if subject.format else "",
     )
     return post, chosen
 
@@ -337,6 +346,7 @@ def run(
     force: bool = False,
     only: list[str] | None = None,
     topic: str | None = None,
+    fmt: str | None = None,
     deps: Deps | None = None,
 ) -> Report:
     now = now or datetime.now()
@@ -378,7 +388,7 @@ def run(
         todo: list[str] = []
         if slot is not None:
             try:
-                target, _ = create_post(cfg, deps, posts, photos, now, slot, wanted, topic, report)
+                target, _ = create_post(cfg, deps, posts, photos, now, slot, wanted, topic, report, fmt)
             except (WriterError, ValueError) as e:
                 report.say(f"❌ 글을 만들지 못했습니다: {e}")
                 report.ok = False
@@ -431,7 +441,14 @@ def notify_result(cfg: Config, report: Report) -> None:
         report.say(f"⚠ {warn}")
 
 
-def preview(cfg: Config, *, now: datetime | None = None, topic: str | None = None, deps: Deps | None = None) -> Path:
+def preview(
+    cfg: Config,
+    *,
+    now: datetime | None = None,
+    topic: str | None = None,
+    fmt: str | None = None,
+    deps: Deps | None = None,
+) -> Path:
     """글을 써서 output/ 에 미리보기만 만든다. 올리지 않고 기록도 남기지 않는다."""
     import html as html_lib
 
@@ -441,7 +458,7 @@ def preview(cfg: Config, *, now: datetime | None = None, topic: str | None = Non
     photos, _ = sync_media(cfg.photos_dir, cfg.media_dir)
     channels = cfg.enabled_channels() or list(ALL_CHANNELS)
     report = Report()
-    post, chosen = create_post(cfg, deps, posts, photos, now, now, channels, topic, report)
+    post, chosen = create_post(cfg, deps, posts, photos, now, now, channels, topic, report, fmt)
     draft = post.get_draft()
 
     local = [(cfg.media_dir / p.file).resolve().as_uri() for p in chosen]

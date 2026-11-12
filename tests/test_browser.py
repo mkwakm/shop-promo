@@ -212,13 +212,11 @@ def in_thread(fn):
 
 def test_browser_profile_keeps_login_between_runs(project, sites):
     """로그인 상태(.browser/)가 다음 실행까지 남는지. 쿠키로 확인한다."""
-    exe = chrome_path()
-    if not exe:
-        pytest.skip("브라우저 없음")
     import yaml
 
+    exe = chrome_path()  # 없으면 playwright 가 받은 크로미움을 쓴다
     data = yaml.safe_load((project / "shop.yaml").read_text(encoding="utf-8"))
-    data["browser"] = {"executable_path": exe, "headless": True}
+    data["browser"] = {"executable_path": exe or "", "channel": "", "headless": True}
     (project / "shop.yaml").write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     cfg = load_config(project, env={})
 

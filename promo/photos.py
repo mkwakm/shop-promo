@@ -237,8 +237,8 @@ def pick_photos(
 ) -> list[Photo]:
     """주제에 맞는 사진을 n 장까지. 같은 조건이면 덜 쓴 것 → 오래 전에 쓴 것부터.
 
-    1) 항목 이름(key)이 태그에 있는 사진이 있으면 그것만 쓴다.
-    2) 없으면 주제 태그가 맞는 사진, 그것도 없으면 나머지 사진.
+    1) 항목 이름(key)이 태그에 있는 사진이 있으면 그것만 쓴다(추천 메뉴 글에는 그 메뉴 사진만).
+    2) 없으면 주제 태그가 맞는 사진부터, 모자라면 나머지 사진으로 채운다.
        이때 **다른 항목의 사진은 뺀다**(아메리카노 글에 딸기라떼 사진이 실리면 안 된다).
     3) 그래도 하나도 없으면 아무 사진이나(인스타그램은 사진 없이는 못 올린다). 글쓴이는 사진에
        붙은 이름을 보므로 다른 것인 척 쓰지 않는다.
@@ -263,8 +263,8 @@ def pick_photos(
 
     others = [k for k in (other_keys or []) if _squash(k) != _squash(key)]
     neutral = [p for p in photos if not any(matches_key(p, k) for k in others)]
+    if not neutral:
+        return by_use(photos)[:n]
     tagged = [p for p in neutral if any(tag in p.tags for tag in want_tags)]
-    for group in (tagged, neutral, photos):
-        if group:
-            return by_use(group)[:n]
-    return []
+    rest = [p for p in neutral if p not in tagged]
+    return (by_use(tagged) + by_use(rest))[:n]

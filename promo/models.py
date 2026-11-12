@@ -73,6 +73,7 @@ class Post:
     photos: list[str]
     draft: dict[str, Any]
     channels: dict[str, ChannelResult] = field(default_factory=dict)
+    format_id: str = ""  # 글 형식(pick·feel·story·visit …). 다음 글의 형식을 고를 때 본다
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -93,6 +94,7 @@ class Post:
             photos=[str(p) for p in data.get("photos") or []],
             draft=data.get("draft") or {},
             channels=channels,
+            format_id=str(data.get("format_id", "")),
         )
 
     def get_draft(self) -> Draft:

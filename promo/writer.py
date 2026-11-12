@@ -56,6 +56,11 @@ SYSTEM = """\
 베낀 것처럼 비슷하면 검색에서 한쪽이 묻힙니다. 소제목으로 내용을 정리하는 차분한 정보 글로 씁니다.
 - 인스타그램: 첫 줄은 눈길이 가는 한 문장, 전체는 세 줄에서 여섯 줄. 이모지는 과하지 않게.
 
+글 형식
+- 글마다 [이번 글 형식]이 주어집니다(추천 메뉴, 감성 글, 가게 이야기, 방문 안내 등이 번갈아 나옵니다). \
+보는 사람이 지루하지 않게 형식마다 말투와 짜임이 확실히 달라야 합니다. 형식 안내가 위의 채널 안내와 \
+다르면(예: 인스타그램 글의 길이) 형식 안내를 따릅니다. 사실에 관한 기준은 어떤 형식에서도 그대로입니다.
+
 형식
 - 블로그 글은 blocks 배열입니다. heading 은 소제목, text 는 문단 하나, photo 는 사진 한 장(photo 에 사진 \
 번호, text 에 그 사진을 한 줄로 설명하는 글)입니다. heading·text 의 photo 는 0 입니다.
@@ -112,10 +117,16 @@ def build_request(
 ) -> list[dict[str, Any]]:
     """첫 요청의 내용(글 + 사진)."""
     blogs = [c for c in channels if c in BLOG_CHANNELS]
-    length = int(cfg.writer.get("blog_length", 900))
+    fmt = subject.format
+    length = int(cfg.writer.get("blog_length", 900) * (fmt.length if fmt else 1.0))
     lines: list[str] = []
     lines.append(f"[오늘] {today.isoformat()} ({WEEKDAYS[today.weekday()]}요일), {season_of(today)}")
     lines.append("")
+    if fmt is not None and fmt.style:
+        # 글 형식은 글마다 돌아간다. 같은 가게 이야기라도 형식이 다르면 다른 글이 되어야 한다.
+        lines.append(f"[이번 글 형식] {fmt.title}")
+        lines.append(fmt.style)
+        lines.append("")
     lines.append(f"[이번 주제] {subject.title}")
     lines.append(subject.topic.brief)
     if subject.item is not None:

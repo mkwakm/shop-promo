@@ -97,7 +97,10 @@ def test_posting_day_publishes_everywhere(cfg, deps):
     assert deps.log[-1] == ("push", None)
 
     post = load_posts(cfg.posts_dir)[0]
-    assert post.topic_id == "intro" and post.slot == "2026-11-11T11:00" and len(post.photos) == 3
+    assert (post.format_id, post.topic_id, post.topic_key) == ("pick", "menu", "아메리카노")
+    assert post.topic_title == "오늘의 추천 메뉴 · 아메리카노"
+    assert post.slot == "2026-11-11T11:00" and len(post.photos) == 1  # 추천 메뉴 글에는 그 메뉴 사진만
+    assert "형식: 오늘의 추천 메뉴 / 주제: 메뉴: 아메리카노 / 사진 1장" in report.text()
     ig = next(e for e in deps.log if e[0] == "instagram")
     assert ig[1] == [deps.base + name for name in post.photos]
     assert ig[2].startswith("고소한 한 잔이 생각나는 날") and "📍 서울 마포구 달빛로 12, 1층" in ig[2]
@@ -125,14 +128,47 @@ def test_non_posting_day_does_nothing(cfg, deps):
     assert not report.acted and quiet.published("instagram") == 0 and len(load_posts(cfg.posts_dir)) == 1
 
 
-def test_next_posting_day_writes_a_new_topic(cfg, deps):
-    run(cfg, now=WED, deps=deps)
-    run(cfg, now=FRI, deps=deps)
+def test_formats_rotate_across_posting_days(cfg, deps):
+    """올리는 날마다 형식이 바뀐다: 추천 메뉴 → 감성 → 이야기 → 안내 → 추천 메뉴(다른 메뉴)."""
+    days = [WED, FRI, datetime(2026, 11, 16, 11, 0), datetime(2026, 11, 18, 11, 0), datetime(2026, 11, 20, 11, 0)]
+    for day in days:
+        assert run(cfg, now=day, deps=deps).ok
     posts = load_posts(cfg.posts_dir)
-    assert [p.topic_id for p in posts] == ["intro", "menu"]
-    assert posts[1].topic_key == "아메리카노"
-    write2 = [e for e in deps.log if e[0] == "write"][1]
-    assert write2[1] == "메뉴 소개: 아메리카노" and write2[2] == ["메뉴/아메리카노.jpg"]  # 그 메뉴 사진만
+    assert [p.format_id for p in posts] == ["pick", "feel", "story", "visit", "pick"]
+    assert [p.topic_title for p in posts] == [
+        "오늘의 추천 메뉴 · 아메리카노",
+        "감성 한 줄 · 바쁜 하루 사이의 짧은 쉼",
+        "카페 이야기 · 매주 화요일 직접 볶는 원두",
+        "방문 안내·소식 · 공간·자리",
+        "오늘의 추천 메뉴 · 플레인 스콘",
+    ]
+    writes = [e for e in deps.log if e[0] == "write"]
+    assert writes[0][2] == ["메뉴/아메리카노.jpg"] and writes[4][2] == ["메뉴/플레인 스콘.jpg"]  # 그 메뉴 사진만
+    assert len(writes[1][2]) == 3 and len(writes[2][2]) == 3  # 메뉴 글이 아니면 사진을 넉넉히
+    # 사진이 여러 장인 글은 인스타그램에 여러 장으로 간다
+    ig = [e for e in deps.log if e[0] == "instagram"]
+    assert [len(e[1]) for e in ig] == [1, 3, 3, 3, 1]
+
+
+def test_photo_rules_differ_by_kind_of_post(tmp_path):
+    """추천 메뉴 글은 그 메뉴 사진만. 감성 글·이야기 글은 어느 사진이든(메뉴 사진 포함) 넉넉히."""
+    from conftest import make_image
+    from promo.pipeline import _other_keys
+    from promo.topics import pick_subject
+
+    write_project(tmp_path, extra={"feel_themes": ["커피 향이 주는 위로"]})
+    make_image(tmp_path / "photos" / "매장" / "커피.jpg", color=(70, 50, 30))
+    cfg = load_config(tmp_path, env={})
+    deps = FakeDeps(cfg)
+    # 글감 "커피 향이 주는 위로"에 '커피'가 들어 있어도, 사진 이름 '커피'와 견줘 그 한 장만 고르지 않는다
+    assert run(cfg, now=WED, fmt="feel", deps=deps).ok
+    assert len(next(e for e in deps.log if e[0] == "write")[2]) == 3
+
+    menu = pick_subject(cfg.shop, [], WED.date(), only="menu")
+    strength = pick_subject(cfg.shop, [], WED.date(), only="strength")
+    feel = pick_subject(cfg.shop, [], WED.date(), only_format="feel", themes=cfg.feel_themes)
+    assert _other_keys(cfg, menu, WED) == ["아메리카노", "플레인 스콘"]  # 다른 메뉴 사진은 뺀다
+    assert _other_keys(cfg, strength, WED) == [] and _other_keys(cfg, feel, WED) == []  # 뺄 사진이 없다
 
 
 def test_failed_channel_is_retried_alone_and_others_not_reposted(cfg, deps):
@@ -227,6 +263,11 @@ def test_force_and_only(cfg, deps):
     assert write[3] == ["instagram"]
     report = run(cfg, now=THU, force=True, topic="nope", deps=deps)
     assert not report.ok and "주제가 없습니다" in report.text()
+    # 형식을 골라서 한 편
+    assert run(cfg, now=THU.replace(hour=13), force=True, fmt="feel", deps=deps).ok
+    assert load_posts(cfg.posts_dir)[-1].format_id == "feel"
+    report = run(cfg, now=THU.replace(hour=14), force=True, fmt="nope", deps=deps)
+    assert not report.ok and "형식이 없습니다" in report.text()
 
 
 def test_private_repo_blocks_instagram_but_blogs_still_go(cfg, deps):
@@ -238,7 +279,8 @@ def test_private_repo_blocks_instagram_but_blogs_still_go(cfg, deps):
     tistory = next(e for e in deps.log if e[0] == "tistory")
     assert "<img" not in tistory[2]
     naver = next(e for e in deps.log if e[0] == "naver")
-    assert len(naver[3]) == 3  # 네이버는 파일을 직접 올리므로 사진이 들어간다
+    post = load_posts(cfg.posts_dir)[0]
+    assert naver[3] == post.photos and len(naver[3]) >= 1  # 네이버는 파일을 직접 올리므로 사진이 들어간다
 
 
 def test_no_photos_at_all(tmp_path):
@@ -281,7 +323,7 @@ def test_notify_only_when_needed(cfg, deps, monkeypatch):
     assert sent == []  # 잘 됐으면 조용히
     cfg.notify["on_success"] = True
     notify_result(cfg, ok)
-    assert sent[0][0] == "[달빛카페 홍보] 가게 소개 — 인스타그램 ✅ 네이버 블로그 ✅ 티스토리 ✅"
+    assert sent[0][0] == "[달빛카페 홍보] 오늘의 추천 메뉴 · 아메리카노 — 인스타그램 ✅ 네이버 블로그 ✅ 티스토리 ✅"
     cfg.notify["on_success"] = False
 
     deps.fail["tistory"] = [PublishError("로그인이 풀렸습니다")]

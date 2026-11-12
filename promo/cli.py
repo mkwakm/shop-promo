@@ -49,7 +49,7 @@ def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
         if bad:
             print(f"--only 에 모르는 채널이 있습니다: {', '.join(bad)} (쓸 수 있는 것: {', '.join(ALL_CHANNELS)})")
             return 2
-    report = run(cfg, force=args.force, only=only, topic=args.topic)
+    report = run(cfg, force=args.force, only=only, topic=args.topic, fmt=args.format)
     notify_result(cfg, report)
     print(report.text())
     _log(cfg, report.text())
@@ -58,7 +58,7 @@ def cmd_run(cfg: Config, args: argparse.Namespace) -> int:
 
 def cmd_preview(cfg: Config, args: argparse.Namespace) -> int:
     try:
-        path = preview(cfg, topic=args.topic)
+        path = preview(cfg, topic=args.topic, fmt=args.format)
     except (WriterError, ValueError) as e:
         print(f"미리보기를 만들지 못했습니다: {e}")
         return 1
@@ -243,10 +243,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="올리는 날이면 글을 써서 올린다")
     p.add_argument("--force", action="store_true", help="올리는 날이 아니어도 지금 한 편 올린다")
     p.add_argument("--only", default="", help="이 채널만 (쉼표로: instagram,naver,tistory)")
-    p.add_argument("--topic", default=None, help="이 주제로 (intro, menu, directions …)")
+    p.add_argument("--format", default=None, help="이 형식으로 (pick 추천 메뉴, feel 감성, story 이야기, visit 안내)")
+    p.add_argument("--topic", default=None, help="이 주제로 (menu, feel, strength, story, intro, mood, directions, hours, season, event)")
     p.set_defaults(fn=cmd_run)
 
     p = sub.add_parser("preview", help="글을 써서 미리보기만 만든다")
+    p.add_argument("--format", default=None, help="이 형식으로 (pick, feel, story, visit)")
     p.add_argument("--topic", default=None)
     p.set_defaults(fn=cmd_preview)
 

@@ -176,7 +176,10 @@ def test_request_contains_facts_photos_and_instructions(cfg):
     assert content[0]["source"]["media_type"] == "image/jpeg" and len(content[0]["source"]["data"]) > 100
     text = content[-1]["text"]
     assert "[오늘] 2026-11-12 (목요일), 늦가을" in text
-    assert "[이번 주제] 메뉴 소개: 아메리카노" in text
+    assert "[이번 글 형식] 오늘의 추천 메뉴\n메뉴 하나를 '오늘의 추천'으로 권하는 글이다." in text
+    assert "[이번 주제] 메뉴: 아메리카노" in text
+    assert text.index("[이번 글 형식]") < text.index("[이번 주제]") < text.index("[가게 정보]")
+    assert "본문 900자 안팎" in text
     assert "price: 4,500원" in text and "address: 서울 마포구 달빛로 12, 1층" in text
     assert f"1: {photos[0].label}" in text and f"2: {photos[1].label}" in text
     assert "- 지난 글 제목" in text
@@ -185,6 +188,22 @@ def test_request_contains_facts_photos_and_instructions(cfg):
 
     only_ig = build_request(cfg, subject, [], [], TODAY, ["instagram"])[-1]["text"]
     assert "이번 글에는 사진이 없습니다" in only_ig and "blogs 는 빈 목록" in only_ig
+
+
+def test_request_changes_with_format(cfg):
+    """형식마다 안내와 길이가 달라진다. 감성 글은 글감을 받고 짧게 쓴다."""
+    photos, _ = sync_media(cfg.photos_dir, cfg.media_dir)
+    feel = pick_subject(cfg.shop, [], TODAY, only_format="feel")
+    text = build_request(cfg, feel, photos[:1], [], TODAY, ALL)[-1]["text"]
+    assert "[이번 글 형식] 감성 한 줄" in text and "읽는 사람이 '내 얘기다' 하고 공감할 글이다." in text
+    assert "[이번 주제] 글감: 바쁜 하루 사이의 짧은 쉼" in text
+    assert "본문 540자 안팎" in text  # 900 × 0.6
+    story = pick_subject(cfg.shop, [], TODAY, only_format="story")
+    text = build_request(cfg, story, photos[:1], [], TODAY, ALL)[-1]["text"]
+    assert "[이번 글 형식] 카페 이야기" in text and "매주 화요일 직접 볶는 원두" in text
+    visit = pick_subject(cfg.shop, [], TODAY, only_format="visit")
+    assert "[이번 글 형식] 방문 안내·소식" in build_request(cfg, visit, [], [], TODAY, ALL)[-1]["text"]
+    assert "글 형식" in SYSTEM and "형식마다 말투와 짜임이 확실히 달라야" in SYSTEM
 
 
 def test_season():

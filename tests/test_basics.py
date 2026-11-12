@@ -14,14 +14,25 @@ from promo.models import ChannelResult, Post
 from promo.photos import MAX_RATIO, MAX_SIDE, MIN_RATIO, Photo, fit_box, pick_photos, sync_media, tags_of
 from promo.schedule import due_slot, latest_slot, next_slot
 from promo.store import load_posts, new_post_id, photo_use_counts, recent_titles, save_post
-from promo.topics import pick_subject
+from promo.topics import THEMES, pick_subject, resolve_formats
 
 
-def post_at(when: str, topic_id: str = "intro", key: str = "", photos: list[str] | None = None) -> Post:
+def post_at(when: str, topic_id: str = "intro", key: str = "", photos: list[str] | None = None, fmt: str = "") -> Post:
     return Post(
         id=f"{when[:10]}-{topic_id}-{key}", created_at=when, slot=when[:16], topic_id=topic_id, topic_key=key,
-        topic_title=topic_id, photos=photos or [], draft={}, channels={},
+        topic_title=topic_id, photos=photos or [], draft={}, channels={}, format_id=fmt,
     )
+
+
+def rotate(shop: dict, n: int, today: date = date(2026, 11, 12), **kw) -> list[tuple[str, str, str]]:
+    """글을 n 번 연달아 골라 (형식, 주제, 항목)을 모은다."""
+    posts: list[Post] = []
+    seen: list[tuple[str, str, str]] = []
+    for i in range(n):
+        s = pick_subject(shop, posts, today, **kw)
+        seen.append((s.format.id, s.topic.id, s.key))
+        posts.append(post_at(f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}T11:00:00", s.topic.id, s.key, fmt=s.format.id))
+    return seen
 
 
 # ── 설정 ──────────────────────────────────────────────────────
@@ -122,56 +133,101 @@ def test_due_gives_up_when_too_old(tmp_path):
     assert due_slot(datetime(2026, 11, 10, 9, 0), [], s) == datetime(2026, 11, 9, 11, 0)
 
 
-# ── 주제 ──────────────────────────────────────────────────────
+# ── 글 형식 로테이션 ──────────────────────────────────────────
 
 
-def test_topics_rotate_without_repeating():
+def test_four_formats_rotate_in_order():
+    """추천 메뉴 → 감성 → 이야기 → 안내 → 다시 추천 메뉴. 같은 형식이 연달아 나오지 않는다."""
+    seen = rotate(SHOP, 16)
+    assert [f for f, _, _ in seen] == ["pick", "feel", "story", "visit"] * 4
+    # 추천 메뉴는 메뉴를 번갈아
+    assert [k for f, _, k in seen if f == "pick"] == ["아메리카노", "플레인 스콘", "아메리카노", "플레인 스콘"]
+    # 감성 글은 글감이 매번 다르다
+    feels = [k for f, _, k in seen if f == "feel"]
+    assert feels == THEMES[:4] and len(set(feels)) == 4
+    # 카페 이야기는 그 안의 주제를 돌아가며: 지키는 것 → 가게 이야기 → 가게 소개 → 지키는 것(다음 항목)
+    assert [(t, k) for f, t, k in seen if f == "story"] == [
+        ("strength", "매주 화요일 직접 볶는 원두"), ("story", ""), ("intro", ""), ("strength", "매일 아침 굽는 스콘"),
+    ]
+    # 방문 안내도 마찬가지. 이벤트는 가게 정보에 없으니 안 나온다
+    assert [t for f, t, _ in seen if f == "visit"] == ["mood", "directions", "hours", "season"]
+
+
+def test_themes_run_out_then_repeat_oldest():
+    seen = rotate(SHOP, 4 * (len(THEMES) + 1))
+    feels = [k for f, _, k in seen if f == "feel"]
+    assert feels[: len(THEMES)] == THEMES and feels[len(THEMES)] == THEMES[0]
+
+
+def test_custom_themes_and_format_order():
+    seen = rotate(SHOP, 4, cfg_formats=["feel", "pick"], themes=["첫 손님을 기다리는 아침", "마감 뒤의 조용한 가게"])
+    assert seen == [
+        ("feel", "feel", "첫 손님을 기다리는 아침"), ("pick", "menu", "아메리카노"),
+        ("feel", "feel", "마감 뒤의 조용한 가게"), ("pick", "menu", "플레인 스콘"),
+    ]
+
+
+def test_format_with_nothing_to_write_is_skipped():
+    """메뉴를 안 적은 가게: 추천 메뉴 형식은 건너뛰고 나머지 셋이 돈다."""
+    shop = {"name": "가게", "category": "꽃집"}
+    seen = rotate(shop, 6)
+    assert [f for f, _, _ in seen] == ["feel", "story", "visit", "feel", "story", "visit"]
+    assert [t for f, t, _ in seen if f == "story"] == ["intro", "intro"]  # 이야기·강점이 없으면 소개만
+    assert [t for f, t, _ in seen if f == "visit"] == ["mood", "season"]  # 주소·영업시간이 없으면 그 글은 없다
+
+
+def test_new_event_jumps_the_queue_once():
     today = date(2026, 11, 12)
-    posts: list[Post] = []
-    seen: list[tuple[str, str]] = []
-    for i in range(12):
-        s = pick_subject(SHOP, posts, today)
-        seen.append((s.topic.id, s.key))
-        posts.append(post_at(f"2026-11-{i + 1:02d}T11:00:00", s.topic.id, s.key))
-    ids = [t for t, _ in seen]
-    # event 는 가게 정보에 이벤트가 없어서 안 나온다
-    assert "event" not in ids
-    # 처음 한 바퀴는 주제가 모두 다르다
-    first_round = ids[:8]
-    assert len(set(first_round)) == 8
-    # 메뉴 글은 항목을 번갈아 다룬다
-    menus = [k for t, k in seen if t == "menu"]
-    assert menus[:2] == ["아메리카노", "플레인 스콘"]
-    strengths = [k for t, k in seen if t == "strength"]
-    assert strengths[:2] == ["매주 화요일 직접 볶는 원두", "매일 아침 굽는 스콘"]
-
-
-def test_topics_skip_what_shop_lacks_and_expired_events():
-    today = date(2026, 11, 12)
-    shop = {"name": "가게", "category": "꽃집", "events": [
+    shop = dict(SHOP, events=[
         {"title": "지난 행사", "until": "2026-10-31"},
         {"title": "연말 행사", "until": "2026-12-31"},
-    ]}
-    posts: list[Post] = []
-    seen = []
-    for i in range(6):
-        s = pick_subject(shop, posts, today)
-        seen.append((s.topic.id, s.key))
-        posts.append(post_at(f"2026-11-{i + 1:02d}T11:00:00", s.topic.id, s.key))
-    ids = {t for t, _ in seen}
-    assert ids == {"intro", "mood", "event", "season"}  # 메뉴·주소·영업시간·이야기가 없으니 그 주제는 없다
-    assert ("event", "연말 행사") in seen and ("event", "지난 행사") not in seen
+    ])
+    seen = rotate(shop, 6, today=today)
+    assert seen[0] == ("visit", "event", "연말 행사")  # 새 이벤트는 차례를 기다리지 않는다
+    assert [f for f, _, _ in seen[1:]] == ["pick", "feel", "story", "visit", "pick"]  # 그 뒤로는 원래 순서
+    assert ("visit", "event", "지난 행사") not in seen  # 끝난 이벤트는 안 쓴다
+    assert seen[4][1] == "mood"  # 안내 차례에는 방금 쓴 이벤트 말고 다른 주제
 
 
-def test_topics_only_off_and_custom():
+def test_pick_by_hand_and_errors():
     today = date(2026, 11, 12)
-    assert pick_subject(SHOP, [], today, only="directions").topic.id == "directions"
-    with pytest.raises(ValueError):
+    s = pick_subject(SHOP, [], today, only="directions")
+    assert (s.format.id, s.topic.id, s.label) == ("visit", "directions", "방문 안내·소식 · 오시는 길·주차")
+    s = pick_subject(SHOP, [], today, only_format="feel")
+    assert (s.format.id, s.label, s.photo_key) == ("feel", f"감성 한 줄 · {THEMES[0]}", "")
+    s = pick_subject(SHOP, [], today)
+    assert (s.label, s.title, s.photo_key) == ("오늘의 추천 메뉴 · 아메리카노", "메뉴: 아메리카노", "아메리카노")
+    with pytest.raises(ValueError, match="주제"):
         pick_subject(SHOP, [], today, only="nope")
-    s = pick_subject(SHOP, [], today, topics_off=["intro"])
-    assert s.topic.id == "menu"
-    custom = [{"id": "gift", "title": "선물 포장", "brief": "포장을 소개", "photo_tags": ["포장"]}]
-    assert pick_subject(SHOP, [], today, cfg_topics=custom, only="gift").title == "선물 포장"
+    with pytest.raises(ValueError, match="형식"):
+        pick_subject(SHOP, [], today, only_format="nope")
+    assert pick_subject(SHOP, [], today, topics_off=["menu"]).format.id == "feel"
+
+
+def test_custom_topic_and_custom_format():
+    today = date(2026, 11, 12)
+    custom = [{"id": "gift", "title": "선물 포장", "brief": "포장을 소개", "photo_tags": ["포장"], "format": "visit"}]
+    s = pick_subject(SHOP, [], today, cfg_topics=custom, only="gift")
+    assert (s.format.id, s.title) == ("visit", "선물 포장")
+    assert "gift" in resolve_formats(None, custom)[3].topics
+    assert "gift" in resolve_formats(None, [{"id": "gift"}])[2].topics  # 형식을 안 적으면 '카페 이야기'에
+
+    quiz = {"id": "quiz", "title": "오늘의 질문", "style": "질문 하나로 말을 건다", "topics": ["feel"], "length": 0.5}
+    formats = resolve_formats(["pick", quiz])
+    assert [(f.id, f.title, f.length) for f in formats] == [("pick", "오늘의 추천 메뉴", 1.0), ("quiz", "오늘의 질문", 0.5)]
+    assert [f for f, _, _ in rotate(SHOP, 4, cfg_formats=["pick", quiz])] == ["pick", "quiz", "pick", "quiz"]
+    for bad in (["nope"], ["pick", "pick"], [{"id": "x"}], [123]):
+        with pytest.raises(ValueError):
+            resolve_formats(bad)
+
+
+def test_config_reads_formats_and_themes(tmp_path):
+    write_project(tmp_path, extra={"formats": ["feel", "pick"], "feel_themes": ["마감 뒤의 조용한 가게", " "]})
+    cfg = load_config(tmp_path, env={})
+    assert cfg.formats == ["feel", "pick"] and cfg.feel_themes == ["마감 뒤의 조용한 가게"]
+    write_project(tmp_path, extra={"formats": ["pick", "emotion"]})
+    with pytest.raises(ConfigError, match="emotion"):
+        load_config(tmp_path, env={})
 
 
 # ── 사진 ──────────────────────────────────────────────────────
@@ -296,9 +352,9 @@ def test_pick_photos_for_menu_item_uses_only_its_own():
 
 def test_pick_photos_never_shows_another_items_photo_when_avoidable():
     photos = [_photo("메뉴/아메리카노.jpg"), _photo("메뉴/진열대.jpg"), _photo("매장/내부.jpg")]
-    # 스콘 사진이 없다 → 아메리카노 사진은 빼고, 메뉴 태그가 맞는 진열대만
+    # 스콘 사진이 없다 → 아메리카노 사진은 빼고, 메뉴 태그가 맞는 진열대부터 + 나머지 중립 사진
     picked = pick_photos(photos, ["메뉴"], "플레인 스콘", {}, 3, other_keys=["아메리카노", "플레인 스콘"])
-    assert [p.source for p in picked] == ["메뉴/진열대.jpg"]
+    assert [p.source for p in picked] == ["메뉴/진열대.jpg", "매장/내부.jpg"]
     # 메뉴 태그 사진이 다른 메뉴 것뿐이면 → 중립적인 매장 사진
     picked = pick_photos(photos[:1] + photos[2:], ["메뉴"], "플레인 스콘", {}, 3, other_keys=["아메리카노", "플레인 스콘"])
     assert [p.source for p in picked] == ["매장/내부.jpg"]
@@ -312,6 +368,8 @@ def test_pick_photos_prefers_less_used():
     counts = {photos[0].file: (2, "2026-11-10"), photos[1].file: (1, "2026-11-09"), photos[2].file: (1, "2026-11-01")}
     picked = pick_photos(photos, ["매장"], "", counts, 2)
     assert [p.source for p in picked] == ["매장/c.jpg", "매장/b.jpg"]  # 덜 쓴 것, 그중 오래 전에 쓴 것부터
+    # 태그가 맞는 사진(셋)이 모자라면 나머지 사진으로 채운다
+    assert [p.source for p in pick_photos(photos, ["매장"], "", counts, 4)][-1] == "외관/d.jpg"
     assert pick_photos(photos, ["매장"], "", counts, 0) == []
     assert pick_photos([], ["매장"], "", {}, 3) == []
 

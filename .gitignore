@@ -1,0 +1,18 @@
+# 비밀 값과 로그인 정보 — 절대 올리지 않는다
+.env
+.tokens/
+.browser/
+
+# 사진 원본 — 위치 정보가 들어 있을 수 있고 용량이 크다. 바꾼 사진(media/)만 올린다
+photos/*
+!photos/README.md
+
+# 실행 흔적
+logs/
+output/
+.run.lock
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/

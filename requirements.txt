@@ -1,0 +1,10 @@
+# 버전을 고정한다. 새 버전이 동작을 바꾸면 어느 날 조용히 글이 안 올라간다.
+anthropic==1.8.0
+playwright==1.65.1
+pillow==13.0.0
+# 아이폰 사진(HEIC)을 읽는다
+pillow-heif==1.8.1
+PyYAML==6.0.3
+python-dotenv==1.2.4
+requests==2.34.2
+tzdata==2026.4

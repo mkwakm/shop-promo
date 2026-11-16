@@ -15,7 +15,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
-from . import gitsync, notify, render
+from . import gitsync, notify, render, stock
 from .channels import PublishError, PublishResult
 from .config import ALL_CHANNELS, Config
 from .models import ChannelResult, Post
@@ -36,6 +36,8 @@ class Report:
     post: Post | None = None
     ok: bool = True  # 사람이 봐야 할 문제가 없으면 True
     acted: bool = False  # 무언가 올리려고 했으면 True
+    notice: bool = False  # 잘 됐어도 알릴 일이 있으면 True(글 창고가 바닥나 감)
+    stock_path: Path | None = None  # 이번에 글 창고에서 꺼낸 파일
 
     def say(self, line: str) -> None:
         self.lines.append(line)
@@ -207,20 +209,37 @@ def create_post(
         cfg.shop, posts, now.date(), cfg.topics, cfg.topics_off,
         only=topic, cfg_formats=cfg.formats, only_format=fmt, themes=cfg.feel_themes,
     )
-    chosen = pick_photos(
-        photos,
-        subject.topic.photo_tags,
-        subject.photo_key,
-        photo_use_counts(posts),
-        int(cfg.photos["per_post"]),
-        other_keys=_other_keys(cfg, subject, now),
-    )
-    report.say(f"형식: {subject.format.title if subject.format else '-'} / 주제: {subject.title} / 사진 {len(chosen)}장")
-    result = deps.write(subject, chosen, recent_titles(posts), now.date(), channels)
-    report.say(
-        f"글 작성 완료(시도 {result.attempts}번, 입력 {result.usage.get('input_tokens', 0):,} · "
-        f"출력 {result.usage.get('output_tokens', 0):,} 토큰)"
-    )
+    if str(cfg.writer.get("source", "stock")) == "stock":
+        # 미리 써 둔 글을 꺼낸다(API 사용료 0원). 로테이션이 고른 것과 가장 가까운 글을 쓴다.
+        entry, notes = stock.take(cfg, subject, photos, channels, now.date())
+        for note in notes:
+            report.say(f"⚠ {note}")
+        if entry is None:
+            raise WriterError(
+                "글 창고(drafts/)에 올릴 글이 없습니다. Claude Code 에서 \"글 창고 채워 줘\"라고 요청해 주세요."
+            )
+        subject = stock.to_subject(cfg, entry)
+        by_file = {p.file: p for p in photos}
+        chosen = [by_file[name] for name in entry.photos]
+        draft = entry.draft
+        report.stock_path = entry.path
+        report.say(f"형식: {subject.format.title} / 주제: {subject.title} / 사진 {len(chosen)}장 (글 창고: {entry.path.name})")
+    else:
+        chosen = pick_photos(
+            photos,
+            subject.topic.photo_tags,
+            subject.photo_key,
+            photo_use_counts(posts),
+            int(cfg.photos["per_post"]),
+            other_keys=_other_keys(cfg, subject, now),
+        )
+        report.say(f"형식: {subject.format.title if subject.format else '-'} / 주제: {subject.title} / 사진 {len(chosen)}장")
+        result = deps.write(subject, chosen, recent_titles(posts), now.date(), channels)
+        report.say(
+            f"글 작성 완료(시도 {result.attempts}번, 입력 {result.usage.get('input_tokens', 0):,} · "
+            f"출력 {result.usage.get('output_tokens', 0):,} 토큰)"
+        )
+        draft = result.draft
     post = Post(
         id=new_post_id(cfg.posts_dir, now, subject.topic.id),
         created_at=now.isoformat(timespec="seconds"),
@@ -229,7 +248,7 @@ def create_post(
         topic_key=subject.key,
         topic_title=subject.label,
         photos=[p.file for p in chosen],
-        draft=result.draft.model_dump(),
+        draft=draft.model_dump(),
         channels={c: ChannelResult() for c in channels},
         format_id=subject.format.id if subject.format else "",
     )
@@ -395,6 +414,18 @@ def run(
                 report.acted = True
                 return report
             save_post(cfg.posts_dir, target)
+            if report.stock_path is not None:
+                # 기록에 담았으니 창고에서 뺀다(같은 글을 다시 꺼내지 않게). 얼마 안 남았으면 알린다.
+                try:
+                    report.stock_path.unlink()
+                except OSError:
+                    pass
+                left = stock.remaining(cfg)
+                if left <= stock.LOW:
+                    report.notice = True
+                    report.say(
+                        f"📦 글 창고에 {left}편 남았습니다. Claude Code 에서 \"글 창고 채워 줘\"라고 요청해 주세요."
+                    )
             todo = list(target.channels)
         elif latest is not None:
             age = now - datetime.fromisoformat(latest.created_at)
@@ -434,7 +465,7 @@ def notify_result(cfg: Config, report: Report) -> None:
     """문제가 있으면 항상, 잘 됐으면 notify.on_success 일 때만 알린다."""
     if not report.acted:
         return
-    if report.ok and not cfg.notify.get("on_success"):
+    if report.ok and not report.notice and not cfg.notify.get("on_success"):
         return
     warn = notify.send(cfg, summary_subject(cfg, report), report.text())
     if warn:

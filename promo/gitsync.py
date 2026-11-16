@@ -13,7 +13,7 @@ import re
 import subprocess
 from pathlib import Path
 
-TRACKED = ["media", "data"]
+TRACKED = ["media", "data", "drafts"]  # drafts: 글 창고(쓴 글이 빠진 것을 다른 PC 에 알린다)
 
 
 def _git(root: Path, *args: str, timeout: int = 120) -> subprocess.CompletedProcess:

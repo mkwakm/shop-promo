@@ -8,14 +8,29 @@
 사용자는 회사 PC·집 PC·휴대폰(클라우드 세션)에서 번갈아 작업한다. 답변·문구·주석은 한국어.
 형제 프로젝트 stock-report 와 같은 습관을 따른다: 파이썬, 버전 고정 requirements, `.env`, 윈도우 작업 스케줄러, pytest.
 
+- **돈이 들면 안 된다**(2026-11-16 "돈이 안 드는 방법 없나?" → "미리 써 두기"를 고름). 사용자는 Claude 구독과 API 가
+  따로 결제된다는 것을 몰랐다. 기본은 `writer.source: stock`(글 창고). `api` 로 되돌리지 말 것.
+
+## "글 창고 채워 줘"라고 하면 (가장 자주 올 요청)
+1. `git pull` → `shop.yaml`(가게 정보)과 `media/*.json`(사진 목록·태그), 사진 자체(`media/*.jpg`, Read 로 본다)를 읽는다.
+2. `python -m promo stock` 으로 남은 글과 형식별 개수를 보고, `data/posts/` 의 최근 글 제목과 겹치지 않게 쓴다.
+3. 형식 4가지를 **골고루**(기본 두 달 치 = 26편: 형식마다 6~7편) 쓴다. pick 은 메뉴마다, feel 은 `THEMES`/`feel_themes`
+   글감마다, story 는 strengths·story·intro, visit 는 mood·directions·hours·season(+이벤트).
+   글쓴이 기준은 `promo/writer.py` 의 `SYSTEM` 과 `promo/topics.py` 의 형식별 `style` 그대로. 네이버·티스토리 글은 서로 다르게.
+   사진은 그 글에 맞는 것으로 `media` 파일 이름을 적는다(추천 메뉴 글은 그 메뉴 사진만, 사진 없으면 인스타그램에 못 올라감).
+4. 파일은 `drafts/<날짜>-<번호>-<형식>.json` (모양은 `promo/stock.py` 맨 위). `stock.write_entry` 를 써도 된다.
+5. `python -m promo stock` 이 전부 ✅ 일 때까지 고친다(발행 전 검사와 같은 검사) → 커밋·push.
+
 ## 구조
+- `promo/stock.py` — **글 창고**(`drafts/*.json`). 로테이션이 고른 (형식·주제·항목)과 가장 가까운 글을 꺼내고, 꺼낼 때
+  guard 로 다시 검사한다(걸리면 건너뜀). 쓴 글은 지운다. 3편 이하면 메일(`report.notice`).
 - `shop.yaml` — 가게 정보 + 설정(사용자가 채운다). 비밀 값은 `.env`.
 - `promo/config.py` — 읽기·검증. 잘못된 곳은 `ConfigError`(사용자가 읽는 한국어 문장).
 - `promo/topics.py` — **글 형식 → 주제 → 항목** 고르기. 형식 4가지(`FORMATS`: pick 추천 메뉴 / feel 감성 / story 이야기 /
   visit 안내)를 가장 오래 안 쓴 순으로 돌린다. 감성 글의 글감은 `THEMES`(숫자 넣지 말 것). 새 이벤트는 차례를 건너뛰어 먼저.
 - `promo/photos.py` — `photos/`(원본, **이 PC 에만**, gitignore) → `media/<해시>.jpg + .json`(공개, 커밋). 사진 목록은
   `media/` 에서 읽는다(원본 없는 PC 도 같은 사진을 쓴다). 뺀 사진은 `<해시>.removed`.
-- `promo/writer.py` — Claude 로 초안(`Draft`, 구조화 출력). 한 요청에 세 채널 글을 같이 받는다. `SYSTEM` 이 글쓴이 안내.
+- `promo/writer.py` — (`source: api` 일 때만) Claude 로 초안(`Draft`, 구조화 출력). 한 요청에 세 채널 글을 같이 받는다. `SYSTEM` 이 글쓴이 안내.
 - `promo/guard.py` — **발행 전 검사**. 가게 정보에 없는 숫자·할인/이벤트 말·후기 말투·금지 표현·모양. 걸리면 고쳐 쓰게(2번) 하고 끝내 안 되면 안 올린다.
 - `promo/render.py` — 채널별 조립. **주소·영업시간·전화는 AI 가 안 쓰고 여기서 shop.yaml 값을 붙인다.**
 - `promo/channels/instagram.py` — 공식 API(graph.instagram.com). 토큰은 알아서 늘려 `.tokens/` 에.

@@ -7,6 +7,7 @@
     python -m promo check            설정·사진·로그인·토큰을 점검한다
     python -m promo photos           사진을 올릴 수 있는 모양으로 바꾸고 목록을 보여 준다
     python -m promo photos --remove 이름   사진을 뺀다
+    python -m promo stock            글 창고(미리 써 둔 글)에 남은 글
     python -m promo status           최근 글과 채널별 결과
     python -m promo mark naver done  "올라갔는지 모름"으로 남은 채널을 정리한다(done | retry)
 """
@@ -134,6 +135,30 @@ def cmd_status(cfg: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_stock(cfg: Config, args: argparse.Namespace) -> int:
+    """글 창고의 글을 하나씩 검사해 보여 준다. 올릴 수 없는 글이 있으면 1."""
+    from datetime import date
+
+    from . import stock
+    from .photos import load_media
+
+    entries, problems = stock.load_stock(cfg)
+    photos = load_media(cfg.media_dir)
+    channels = cfg.enabled_channels() or list(ALL_CHANNELS)
+    bad = len(problems)
+    for p in problems:
+        print(f"❌ {p}")
+    for e in entries:
+        issues = stock.check_entry(cfg, e, photos, channels, date.today())
+        bad += bool(issues)
+        print(f"{'❌' if issues else '✅'} {e.path.name}  {stock.to_subject(cfg, e).label}  사진 {len(e.photos)}장")
+        for issue in issues:
+            print(f"     {issue}")
+    by_format = stock.counts(cfg)
+    print(f"\n글 창고 {len(entries)}편" + (" — " + ", ".join(f"{k} {v}" for k, v in sorted(by_format.items())) if by_format else ""))
+    return 1 if bad else 0
+
+
 def cmd_mark(cfg: Config, args: argparse.Namespace) -> int:
     """'올라갔는지 모름'(attempting) 으로 남은 채널을 사람이 확인하고 정리한다."""
     posts = load_posts(cfg.posts_dir)
@@ -173,9 +198,15 @@ def cmd_check(cfg: Config, args: argparse.Namespace) -> int:
     for p in problems:
         line(False, f"사진: {p}")
 
-    # Claude API
+    # 글: 창고(0원) 또는 Claude API
     key = cfg.env.get("ANTHROPIC_API_KEY", "").strip()
-    if not key:
+    if cfg.writer.get("source") == "stock":
+        from . import stock
+
+        left, by_format = stock.remaining(cfg), stock.counts(cfg)
+        detail = ", ".join(f"{k} {v}" for k, v in sorted(by_format.items()))
+        line(left > 0, f"글 창고 {left}편" + (f" ({detail})" if detail else " — Claude Code 에서 \"글 창고 채워 줘\"라고 요청해 주세요"))
+    elif not key:
         line(False, "Claude API 키 없음 — .env 의 ANTHROPIC_API_KEY")
     else:
         try:
@@ -263,6 +294,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("photos", help="사진 목록")
     p.add_argument("--remove", default="", metavar="이름", help="이름에 이 글자가 들어 있는 사진을 뺀다")
     p.set_defaults(fn=cmd_photos)
+
+    p = sub.add_parser("stock", help="글 창고(미리 써 둔 글)에 남은 글과 검사 결과")
+    p.set_defaults(fn=cmd_stock)
 
     p = sub.add_parser("status", help="최근 글과 결과")
     p.add_argument("-n", "--count", type=int, default=5)

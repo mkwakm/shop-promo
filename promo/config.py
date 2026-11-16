@@ -165,8 +165,11 @@ def load_config(root: Path | None = None, *, env: dict[str, str] | None = None) 
             "channels.tistory.blog 가 비어 있습니다. 블로그 주소 ○○○.tistory.com 의 ○○○ 를 적어 주세요."
         )
 
-    writer = {"model": "claude-opus-5-5", "effort": "medium", "blog_length": 900, "banned_words": []}
+    # source: stock = 미리 써 둔 글(drafts/)을 꺼내 올린다, 0원 / api = 그때그때 Claude API 로 쓴다(유료)
+    writer = {"source": "stock", "model": "claude-opus-5-5", "effort": "medium", "blog_length": 900, "banned_words": []}
     writer.update(_dict(raw.get("writer"), "writer"))
+    if writer["source"] not in ("stock", "api"):
+        raise ConfigError(f"writer.source 는 stock 또는 api 여야 합니다(지금: {writer['source']}).")
 
     photos = {"per_post": 3}
     photos.update(_dict(raw.get("photos"), "photos"))

@@ -49,6 +49,7 @@ BASE = {
         "tistory": {"enabled": True, "blog": "moonlight", "mode": "publish"},
     },
     "git": {"sync": False},
+    "writer": {"source": "api"},  # 대부분의 테스트는 "그때그때 쓰기"로. 글 창고는 test_stock.py
 }
 
 

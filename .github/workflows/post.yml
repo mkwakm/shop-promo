@@ -1,0 +1,79 @@
+name: 자동 발행
+
+# PC 없이 GitHub 이 대신 돌린다(공개 저장소면 무료).
+# 매일 한 번 깨어나고, 올리는 요일인지는 프로그램이 shop.yaml 을 보고 판단한다.
+# - 인스타그램: 공식 API 로 바로 발행
+# - 네이버·티스토리(mode: manual): 올릴 글과 사진을 메일로 보낸다 → 휴대폰 앱에 붙여 넣어 발행
+#
+# 휴대폰에서 지금 바로 돌리기: 저장소 → Actions → 자동 발행 → Run workflow
+on:
+  schedule:
+    - cron: "17 2 * * *"   # 매일 11:17 (한국 시각). shop.yaml 의 schedule.time(11:00)보다 늦어야 한다
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "올리는 날이 아니어도 지금 한 편 올리기"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write          # 사진(media/)·글 기록(data/)·글 창고(drafts/)를 저장소에 올린다
+
+concurrency:
+  group: post              # 두 번 겹쳐 돌면 같은 글이 두 번 올라갈 수 있다
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: Asia/Seoul       # 요일·시각을 한국 시각으로 판단한다
+      INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+      SMTP_USER: ${{ secrets.SMTP_USER }}
+      SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+      EMAIL_TO: ${{ secrets.EMAIL_TO }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: git 사용자 정하기
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # 인스타그램 토큰은 60일짜리라 돌 때마다 늘린다. 늘린 토큰은 저장소에 **암호화해서** 둔다
+      # (data/instagram-token.enc, 열쇠는 Secret 의 INSTAGRAM_ACCESS_TOKEN — 저장소를 봐도 풀 수 없다).
+      - name: 인스타그램 토큰 꺼내기
+        run: |
+          mkdir -p .tokens
+          if [ -f data/instagram-token.enc ] && [ -n "$INSTAGRAM_ACCESS_TOKEN" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -pass env:INSTAGRAM_ACCESS_TOKEN \
+              -in data/instagram-token.enc -out .tokens/instagram.json 2>/dev/null \
+              || { echo "저장해 둔 토큰을 풀지 못했습니다(Secret 을 새 토큰으로 바꾼 경우). 새 토큰을 씁니다."; rm -f .tokens/instagram.json; }
+          fi
+
+      - name: 발행
+        run: python -m promo run ${{ inputs.force && '--force' || '' }}
+
+      - name: 인스타그램 토큰 보관
+        if: always()
+        run: |
+          [ -f .tokens/instagram.json ] && [ -n "$INSTAGRAM_ACCESS_TOKEN" ] || exit 0
+          old=$(mktemp)
+          if [ -f data/instagram-token.enc ] \
+             && openssl enc -d -aes-256-cbc -pbkdf2 -pass env:INSTAGRAM_ACCESS_TOKEN -in data/instagram-token.enc -out "$old" 2>/dev/null \
+             && cmp -s "$old" .tokens/instagram.json; then
+            echo "토큰 그대로"; exit 0
+          fi
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:INSTAGRAM_ACCESS_TOKEN \
+            -in .tokens/instagram.json -out data/instagram-token.enc
+          git add data/instagram-token.enc
+          git commit -m "인스타그램 토큰 갱신(암호화)"
+          git pull --rebase --quiet && git push --quiet

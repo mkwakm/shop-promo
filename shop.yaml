@@ -69,19 +69,24 @@ schedule:
 
 # ── 어디에 올릴까 ─────────────────────────────────────────────
 # 준비가 끝난 채널부터 enabled: true 로 바꾸세요.
-# mode: publish = 바로 발행 / draft = 임시저장(네이버)·비공개(티스토리)로만 넣어 두기
+#
+# 인스타그램: 공식 API 로 바로 발행 (PC 필요 없음 — GitHub 이 대신 돌린다)
+# 네이버·티스토리 mode:
+#   manual  = 반자동. 올릴 글과 사진을 메일로 보낸다 → 휴대폰 앱에 붙여 넣어 발행 (PC 필요 없음, 기본)
+#   publish = 내 PC 의 브라우저로 자동 발행 (PC 가 켜져 있어야 함)
+#   draft   = 내 PC 의 브라우저로 임시저장(네이버)·비공개(티스토리)까지만
 channels:
   instagram:
     enabled: false
   naver:
     enabled: false
-    blog_id: ""             # blog.naver.com/○○○ 의 ○○○
-    mode: publish
-    category: ""            # 비우면 기본 카테고리
+    mode: manual
+    blog_id: ""             # publish·draft 일 때만: blog.naver.com/○○○ 의 ○○○
+    category: ""
   tistory:
     enabled: false
-    blog: ""                # ○○○.tistory.com 의 ○○○
-    mode: publish
+    mode: manual
+    blog: ""                # publish·draft 일 때만: ○○○.tistory.com 의 ○○○
     category: ""
 
 # ── 글 ────────────────────────────────────────────────────────

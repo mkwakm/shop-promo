@@ -11,6 +11,16 @@
 - **돈이 들면 안 된다**(2026-11-16 "돈이 안 드는 방법 없나?" → "미리 써 두기"를 고름). 사용자는 Claude 구독과 API 가
   따로 결제된다는 것을 몰랐다. 기본은 `writer.source: stock`(글 창고). `api` 로 되돌리지 말 것.
 
+- **1월부터 PC 를 못 쓴다 → 휴대폰으로만 운영**(2026-11-19). 그래서 실행은 **GitHub Actions**(`.github/workflows/post.yml`,
+  매일 11:17 KST, `TZ: Asia/Seoul`)가 한다. 인스타그램은 거기서 완전 자동, 네이버·티스토리는 **반자동**(`mode: manual`, 기본):
+  글·사진을 메일 한 통으로 보내고(`send_manual`, 상태 `sent`) 사용자가 앱에 붙여 넣어 발행한다(사용자가 고름).
+  클라우드에서 네이버·티스토리 브라우저 자동화는 하지 않는다(해외 IP 로그인 차단·보안문자, 로그인을 되살릴 PC 없음).
+  Windows 스케줄러·브라우저 방식(`publish`/`draft`)은 PC 가 생길 때를 위해 남겨 둔다.
+- 비밀 값은 GitHub Secrets(`INSTAGRAM_ACCESS_TOKEN`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_TO`). 늘린 인스타그램 토큰은
+  `data/instagram-token.enc`(openssl, 열쇠 = Secret 의 토큰)로 저장소에 둔다 — 평문으로 커밋하지 말 것.
+- **사진은 사용자가 Claude 대화에 올린다**("사진 추가해 줘"). 받은 사진을 `photos/<태그>/<이름>.jpg` 로 두고
+  `python -m promo photos` 를 돌려 `media/` 를 만든 뒤 `media/` 만 커밋·push(원본 `photos/` 는 gitignore — GPS).
+
 ## "글 창고 채워 줘"라고 하면 (가장 자주 올 요청)
 1. `git pull` → `shop.yaml`(가게 정보)과 `media/*.json`(사진 목록·태그), 사진 자체(`media/*.jpg`, Read 로 본다)를 읽는다.
 2. `python -m promo stock` 으로 남은 글과 형식별 개수를 보고, `data/posts/` 의 최근 글 제목과 겹치지 않게 쓴다.

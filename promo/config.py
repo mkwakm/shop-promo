@@ -93,6 +93,14 @@ class Config:
     def enabled_blogs(self) -> list[str]:
         return [c for c in BLOG_CHANNELS if self.enabled(c)]
 
+    def manual(self, channel: str) -> bool:
+        """반자동: 글과 사진을 메일로 보내고 사람이 앱에서 발행한다(PC·브라우저가 필요 없다)."""
+        return self.enabled(channel) and self.channels[channel].get("mode") == "manual"
+
+    def browser_channels(self) -> list[str]:
+        """내 PC 의 브라우저로 올리는 채널."""
+        return [c for c in BLOG_CHANNELS if self.enabled(c) and not self.manual(c)]
+
 
 def _dict(value: Any, where: str) -> dict:
     if value is None:
@@ -152,15 +160,17 @@ def load_config(root: Path | None = None, *, env: dict[str, str] | None = None) 
         ch = dict(_dict(channels_raw.get(name), f"channels.{name}"))
         ch.setdefault("enabled", False)
         mode = str(ch.get("mode", "publish"))
-        if mode not in ("publish", "draft"):
-            raise ConfigError(f"channels.{name}.mode 는 publish 또는 draft 여야 합니다(지금: {mode}).")
+        allowed = ("publish", "draft", "manual") if name in BLOG_CHANNELS else ("publish",)
+        if mode not in allowed:
+            raise ConfigError(f"channels.{name}.mode 는 {' 또는 '.join(allowed)} 여야 합니다(지금: {mode}).")
         ch["mode"] = mode
         channels[name] = ch
-    if channels["naver"]["enabled"] and not str(channels["naver"].get("blog_id") or "").strip():
+    # 반자동(manual)은 브라우저로 들어가지 않으니 블로그 주소가 없어도 된다
+    if channels["naver"]["enabled"] and channels["naver"]["mode"] != "manual" and not str(channels["naver"].get("blog_id") or "").strip():
         raise ConfigError(
             "channels.naver.blog_id 가 비어 있습니다. 블로그 주소 blog.naver.com/○○○ 의 ○○○ 를 적어 주세요."
         )
-    if channels["tistory"]["enabled"] and not str(channels["tistory"].get("blog") or "").strip():
+    if channels["tistory"]["enabled"] and channels["tistory"]["mode"] != "manual" and not str(channels["tistory"].get("blog") or "").strip():
         raise ConfigError(
             "channels.tistory.blog 가 비어 있습니다. 블로그 주소 ○○○.tistory.com 의 ○○○ 를 적어 주세요."
         )

@@ -26,7 +26,7 @@ from .topics import pick_subject, subjects_for
 from .writer import WriteResult, WriterError, write_draft
 
 NAMES = {"instagram": "인스타그램", "naver": "네이버 블로그", "tistory": "티스토리"}
-MARK = {"published": "✅", "drafted": "📝", "failed": "❌", "attempting": "❓", "skipped": "➖", "pending": "…"}
+MARK = {"published": "✅", "drafted": "📝", "failed": "❌", "attempting": "❓", "skipped": "➖", "pending": "…", "sent": "📨"}
 LOCK_STALE = 45 * 60  # 초
 
 
@@ -149,6 +149,10 @@ class Deps:
                 category=str(ch.get("category") or ""),
             ),
         )
+
+    def send_kit(self, subject: str, body: str, photos: list[Path]) -> str:
+        """반자동 글을 메일로. 문제가 있으면 이유를 돌려준다."""
+        return notify.send(self.cfg, subject, body, photos, required=True)
 
     def close(self) -> None:
         if self._browser is not None:
@@ -286,7 +290,12 @@ def publish_post(cfg: Config, deps: Deps, post: Post, todo: list[str], now: date
 
     urls: list[str] = []
     url_problem = ""
-    if post.photos and any(c in todo for c in ("instagram", "tistory")):
+    manual = [c for c in todo if cfg.manual(c)]
+    todo = [c for c in todo if c not in manual]
+    if manual:
+        send_manual(cfg, deps, post, manual, photo_paths, now, report)
+
+    if post.photos and ("instagram" in todo or "tistory" in todo):
         # 사진만 먼저 올린다. 기록(data/)은 다 올린 뒤에 — 올리는 도중의 기록을 다른 PC 가 받아 가면
         # 그 PC 도 같은 글을 올리려 들 수 있다.
         warn = deps.git_push(f"사진 추가: {post.id}", ["media"])
@@ -353,6 +362,45 @@ def publish_post(cfg: Config, deps: Deps, post: Post, todo: list[str], now: date
             res.status, res.error = "attempting", f"{e.__class__.__name__}: {e}"
             report.say(f"❓ {name}: 예상하지 못한 오류({e.__class__.__name__}). 올라갔는지 확인해 주세요.")
         save_post(cfg.posts_dir, post)
+
+
+def send_manual(
+    cfg: Config, deps: Deps, post: Post, channels: list[str], photo_paths: list[Path], now: datetime, report: Report
+) -> None:
+    """반자동 채널(네이버·티스토리)의 글과 사진을 메일 한 통으로 보낸다. 보냈으면 'sent'.
+
+    메일은 두 번 가도 피해가 없으므로(같은 글을 두 번 받을 뿐) 못 보냈으면 'failed' 로 다음에 다시 보낸다.
+    """
+    draft = post.get_draft()
+    names = " · ".join(NAMES[c] for c in channels)
+    missing = [c for c in channels if draft.blog(c) is None]
+    for c in missing:
+        res = post.channels[c]
+        res.status, res.error, res.attempts = "failed", f"이 글에는 {NAMES[c]}용 본문이 없습니다.", res.attempts + 1
+        report.say(f"❌ {NAMES[c]}: {res.error}")
+        report.ok = False
+    channels = [c for c in channels if c not in missing]
+    if not channels:
+        save_post(cfg.posts_dir, post)
+        return
+    body = render.manual_kit(post.topic_title, draft, channels, len(photo_paths), cfg.shop)
+    when = f"{now:%m/%d}({'월화수목금토일'[now.weekday()]})"
+    subject = f"[{cfg.shop.get('name', '가게')}] 블로그에 올릴 글 {when} — {post.topic_title}"
+    problem = deps.send_kit(subject, body, photo_paths)
+    for c in channels:
+        res = post.channels[c]
+        res.attempts += 1
+        res.at = now.isoformat(timespec="seconds")
+        if problem:
+            res.status, res.error = "failed", problem
+        else:
+            res.status, res.error = "sent", ""
+    if problem:
+        report.ok = False
+        report.say(f"❌ {names}: {problem}")
+    else:
+        report.say(f"📨 {names}: 올릴 글과 사진을 메일로 보냈습니다(앱에 붙여 넣어 발행해 주세요).")
+    save_post(cfg.posts_dir, post)
 
 
 # ── 실행 ─────────────────────────────────────────────────────

@@ -4,7 +4,7 @@ name: 테스트
 # 사진·글 기록만 바뀐 커밋(프로그램이 자동으로 올리는 것)에는 돌리지 않는다.
 on:
   push:
-    paths-ignore: ["media/**", "data/**"]
+    paths-ignore: ["media/**", "data/**", "drafts/**"]
   pull_request:
 
 permissions:

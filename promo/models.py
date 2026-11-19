@@ -48,8 +48,9 @@ class Draft(BaseModel):
 # drafted    임시저장(또는 비공개)으로 넣어 둠
 # failed     실패(다음 실행 때 다시 시도)
 # skipped    건너뜀(사진 없음, 너무 오래됨 등)
-STATUSES = ("pending", "attempting", "published", "drafted", "failed", "skipped")
-DONE = ("published", "drafted", "skipped")
+# sent       반자동: 올릴 글과 사진을 메일로 보냄(사람이 앱에 붙여 넣어 발행)
+STATUSES = ("pending", "attempting", "published", "drafted", "failed", "skipped", "sent")
+DONE = ("published", "drafted", "skipped", "sent")
 MAX_ATTEMPTS = 3
 
 

@@ -220,7 +220,7 @@ def cmd_check(cfg: Config, args: argparse.Namespace) -> int:
 
     # 사진 공개 주소
     base = gitsync.public_media_base(cfg.root, str(cfg.git.get("image_base_url") or ""))
-    need_public = cfg.enabled("instagram") or cfg.enabled("tistory")
+    need_public = cfg.enabled("instagram") or "tistory" in cfg.browser_channels()
     if not base:
         line(False if need_public else None, "사진 공개 주소를 알 수 없음 — GitHub 저장소(공개)에 연결돼 있어야 합니다")
     elif photos:
@@ -245,17 +245,21 @@ def cmd_check(cfg: Config, args: argparse.Namespace) -> int:
         except PublishError as e:
             line(False, f"인스타그램: {e}")
 
-    if not args.no_browser and (cfg.enabled("naver") or cfg.enabled("tistory")):
+    if any(cfg.manual(c) for c in ("naver", "tistory")):
+        names = ", ".join(NAMES[c] for c in ("naver", "tistory") if cfg.manual(c))
+        line(notify.configured(cfg), f"{names}: 반자동(글·사진을 메일로)" + ("" if notify.configured(cfg) else " — 메일 설정이 꼭 필요합니다"))
+
+    if not args.no_browser and cfg.browser_channels():
         from .channels import PublishError, naver, tistory
         from .channels.browser import Browser
 
         try:
             with Browser(cfg) as ctx:
                 page = ctx.new_page()
-                if cfg.enabled("naver"):
+                if "naver" in cfg.browser_channels():
                     ok = naver.is_logged_in(page, str(cfg.channels["naver"]["blog_id"]))
                     line(ok, "네이버 로그인" + ("" if ok else " 필요 — `python -m promo login naver`"))
-                if cfg.enabled("tistory"):
+                if "tistory" in cfg.browser_channels():
                     ok = tistory.is_logged_in(page, str(cfg.channels["tistory"]["blog"]))
                     line(ok, "티스토리 로그인" + ("" if ok else " 필요 — `python -m promo login tistory`"))
         except PublishError as e:

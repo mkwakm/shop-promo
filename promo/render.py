@@ -149,6 +149,66 @@ def naver_steps(blog: BlogPost, photo_count: int, shop: dict[str, Any]) -> list[
     return steps
 
 
+# ── 반자동: 앱에 붙여 넣을 글 ────────────────────────────────
+
+
+def paste_text(steps: list[tuple[str, Any]], tag_style: str = "hash") -> str:
+    """naver_steps 를 휴대폰 앱에 그대로 붙여 넣을 글로. 사진 자리는 [사진 1] 처럼 표시한다.
+
+    tag_style: 'hash' = 맨 끝 줄에 #태그 (네이버 앱은 본문의 #태그를 태그로 바꾼다)
+               'none' = 태그를 본문에 넣지 않는다(티스토리는 태그 칸이 따로 있다)
+    """
+    lines: list[str] = []
+    for kind, value in steps:
+        if kind == "text":
+            lines.append(str(value))
+        elif kind == "blank":
+            if lines and lines[-1] != "":
+                lines.append("")
+        elif kind == "photo":
+            if lines and lines[-1] != "":
+                lines.append("")
+            lines += [f"[사진 {int(value) + 1}]", ""]
+        elif kind == "tags" and tag_style == "hash":
+            if lines and lines[-1] != "":
+                lines.append("")
+            lines.append(" ".join(f"#{t}" for t in value))
+    while lines and lines[-1] == "":
+        lines.pop()
+    return "\n".join(lines)
+
+
+def manual_kit(post_title: str, draft: Any, channels: list[str], photo_count: int, shop: dict[str, Any]) -> str:
+    """반자동 메일 본문: 채널마다 제목 · 본문 · 태그를 복사하기 좋게."""
+    bar = "━" * 14
+    out: list[str] = [
+        f"{shop.get('name', '')} 블로그에 올릴 글입니다 — {post_title}",
+        "",
+        "올리는 법",
+        "1) 첨부한 사진을 휴대폰에 저장합니다(사진 번호 = 첨부 순서).",
+        "2) 블로그 앱에서 새 글을 열고 아래 제목과 본문을 붙여 넣습니다.",
+        "3) [사진 1] 같은 표시가 있는 자리에 그 사진을 넣고, 표시 글자는 지웁니다.",
+        "4) 발행(또는 예약 발행)을 누릅니다.",
+    ]
+    if photo_count == 0:
+        out[3] = "1) 이번 글에는 사진이 없습니다."
+    for channel in channels:
+        blog = draft.blog(channel)
+        if blog is None:
+            continue
+        name = "네이버 블로그" if channel == "naver" else "티스토리"
+        steps = naver_steps(blog, photo_count, shop)
+        out += ["", bar, f"■ {name}", bar, "", "[제목]", blog.title, "", "[본문]"]
+        if channel == "naver":
+            out.append(paste_text(steps, "hash"))
+        else:
+            out.append(paste_text(steps, "none"))
+            tags = blog_tags(blog, shop, TISTORY_TAG_MAX)
+            if tags:
+                out += ["", "[태그] (태그 칸에 하나씩)", ", ".join(tags)]
+    return "\n".join(out).strip() + "\n"
+
+
 # ── 인스타그램 ───────────────────────────────────────────────
 
 
